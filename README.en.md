@@ -9,7 +9,9 @@ Shigang adds a collapsible table of contents to long ChatGPT conversations. Brow
 ## Features
 
 - Group H1–H6 headings by assistant response, with the related user prompt.
+- In Dot chats, select a “Me” or “Dot” preview to jump to its message. Scrolling to the bottom marks the last message. Selecting another message there highlights that entry even when the chat cannot scroll any farther.
 - Jump to a heading or prompt, and collapse responses or nested sections.
+- Select any of the final headings at the bottom of the chat. The outline marks the one you selected until you scroll away.
 - Follow the current reading position with the current outline item in bold, without highlighting the conversation. The outline stays still while the current section is in its middle area, then scrolls smoothly as the section approaches an edge. Manual outline browsing stops the movement; scrolling the conversation resumes following. Reduced motion preferences use instant scrolling.
 - Resize the sidebar and save your preferred width on this device. The sidebar adjusts to available space and collapses when space is insufficient.
 - Hide the outline and its entry while an image preview or another modal is open, then restore the previous open state, width and folds. Escape remains available to the modal.

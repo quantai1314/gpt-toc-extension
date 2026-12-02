@@ -47,6 +47,55 @@ document.addEventListener('DOMContentLoaded', async () => {
     await check('Empty page initializes without waiting for a reply', async () => {
       assert(document.querySelector('.toc-empty').textContent === 'No responses found', 'Missing empty state');
     });
+    for (const virtual of [false, true]) {
+      await check(`Bottom headings remain selectable in a ${virtual ? 'remounted turn' : 'regular response'}`, async () => {
+        const toc = globalThis.__shigangTOCInstance;
+        const previousStyle = main.style.cssText;
+        const previousURL = location.href;
+        const answer = '<div data-message-author-role="assistant"><h2>First</h2><p style="height:600px">Body</p><h2>Closing</h2><h3>Detail</h3><h2>Summary</h2></div>';
+        const active = () => toc.sidebar.querySelector('[aria-current="location"]')?.dataset.heading;
+        const click = index => toc.sidebar.querySelector(`.toc-item[data-heading="${index}"]`).click();
+        try {
+          history.replaceState({}, '', virtual ? 'tail-turn' : 'tail-response');
+          main.style.cssText += ';height:300px;overflow:auto';
+          main.innerHTML = virtual ? `<div data-turn-key="tail" data-talvt-turn-state="complete">${answer}</div>` : answer;
+          toc.refreshOutline();
+          toc.historyScannedRoot = main;
+          toc.toggleSidebar();
+          main.scrollTop = main.scrollHeight;
+          const bottom = main.scrollTop;
+          assert(bottom > 0, 'Fixture must have a scrollable conversation');
+          if (virtual) {
+            const turn = main.firstElementChild;
+            turn.style.height = turn.offsetHeight + 'px';
+            turn.replaceChildren();
+            toc.refreshOutline();
+            setTimeout(() => {
+              turn.innerHTML = answer;
+              turn.style.height = '';
+            }, 120);
+          }
+          for (const index of [2, 3, 1]) {
+            click(index);
+            await waitFor(() => !toc.navigation);
+            toc.refreshOutline();
+            toc.syncReadingPosition();
+            assert(active() === String(index) && Math.abs(main.scrollTop - bottom) <= 2,
+              `Clicked heading ${index} at scroll limit ${bottom}, got heading ${active()} at ${main.scrollTop}`);
+          }
+          main.scrollTop = 0;
+          await waitFor(() => active() === '0');
+          main.scrollTop = main.scrollHeight;
+          await waitFor(() => active() === '3');
+        } finally {
+          if (toc.openRequested) toc.toggleSidebar();
+          main.style.cssText = previousStyle;
+          history.replaceState({}, '', previousURL);
+          main.replaceChildren();
+          toc.refreshOutline();
+        }
+      });
+    }
     await check('Current ChatGPT markup without legacy role attributes', async () => {
       main.innerHTML = modern('Current prompt', 'Current heading');
       await waitFor(() => headings().includes('Current heading'));
@@ -799,6 +848,63 @@ document.addEventListener('DOMContentLoaded', async () => {
       assert(Math.abs(main.scrollTop - 3000) < 3 && !toc.navigation, 'Pending heading navigation fought the user scroll');
     });
     main.removeEventListener('scroll', renderWindow);
+    await check('Dot chats index each message once, label both senders and jump to the selected bubble', async () => {
+      const originalPath = location.href;
+      const row = (id, sender, text) => `<article class="message-row ${sender === 'me' ? 'self' : ''}"
+        data-message-id="${id}" ${sender === 'Dot' ? 'data-dot-message="true"' : ''} style="min-height:320px">
+        <div class="message-body" data-message-id="${id}"><div class="message-bubble"><div class="message-text">
+          <div data-markdown-text-style="assistant-message"><div data-fitted-message-text data-markdown-text-style="assistant-message">${text}</div></div>
+        </div></div></div></article>`;
+      try {
+        history.replaceState({}, '', '/dots/regression-chat');
+        document.documentElement.lang = 'zh-CN';
+        main.innerHTML = row('a', 'Dot', '主动消息') + row('b', 'Dot', '主动消息') +
+          row('c', 'me', '我的消息') + row('d', 'Dot', '<h2>回复</h2><p>正文</p>') + row('d', 'Dot', '回复');
+        toc.refreshOutline();
+        const buttons = [...toc.sidebar.querySelectorAll('button.toc-message')];
+        assert(buttons.map(b => b.querySelector('.toc-sender').textContent).join() === 'Dot,Dot,我,Dot', 'Wrong Dot senders or order');
+        assert(buttons[0].querySelector('.toc-group-prompt').textContent === '主动消息', 'Nested Markdown duplicated preview');
+        assert(!toc.headings.length && !toc.sidebar.querySelector('.toc-group-content, .toc-group-collapse-icon, .toc-item'), 'Dot rendered a heading tree');
+        assert(document.getElementById('toc-summary').textContent === '共 4 条消息', 'Wrong message count');
+        const target = main.querySelector('article[data-message-id="c"]');
+        const replacement = target.cloneNode(true);
+        target.replaceWith(replacement);
+        buttons[2].click();
+        await waitFor(() => Math.abs(replacement.getBoundingClientRect().top - main.getBoundingClientRect().top) < 5);
+        main.insertAdjacentHTML('beforeend', row('e', 'me', '新消息'));
+        await waitFor(() => toc.sidebar.querySelectorAll('.toc-message').length === 5);
+        // Both final rows fit below the reading line, even at maximum scroll.
+        for (const article of main.querySelectorAll('article')) article.style.minHeight = '48px';
+        main.firstElementChild.style.minHeight = '800px';
+        if (!toc.openRequested) toggle.click();
+        await waitFor(isOpen);
+        const active = () => toc.sidebar.querySelector('.toc-message[aria-current="location"]')?.dataset.group;
+        const clickMessage = index => toc.sidebar.querySelector(`.toc-message[data-group="${index}"]`).click();
+        main.scrollTop = main.scrollHeight;
+        const bottom = main.scrollTop;
+        assert(bottom > 0, 'Fixture must scroll');
+        await waitFor(() => active() === '4');
+        for (const index of [3, 4, 3]) {
+          clickMessage(index);
+          assert(active() === String(index), 'Bottom click did not select the requested message immediately');
+          toc.refreshOutline();
+          toc.syncReadingPosition();
+          assert(active() === String(index) && main.scrollTop === bottom, 'Following overwrote the click at the scroll limit');
+        }
+        main.scrollTop = 0;
+        await waitFor(() => active() === '0');
+        main.scrollTop = main.scrollHeight;
+        await waitFor(() => active() === '4');
+        main.replaceChildren();
+        await waitFor(() => toc.sidebar.querySelector('.toc-empty')?.textContent === '暂无消息');
+      } finally {
+        document.documentElement.lang = 'en';
+        history.replaceState({}, '', originalPath);
+        main.innerHTML = modern('Ordinary prompt', 'Ordinary heading');
+        toc.refreshOutline();
+      }
+      assert(headings().join() === 'Ordinary heading', 'Leaving Dot did not restore the ordinary outline');
+    });
     await check('Invalidated extension i18n falls back once and subsequent outline updates keep working', async () => {
       const descriptor = Object.getOwnPropertyDescriptor(globalThis, 'chrome');
       let calls = 0;

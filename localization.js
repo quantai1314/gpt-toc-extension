@@ -76,6 +76,23 @@ const shigangCatalogs = {
     "emptyResponses": {
       "message": "No responses found"
     },
+    "emptyMessages": {
+      "message": "No messages yet"
+    },
+    "messageCount": {
+      "message": "Messages: $COUNT$",
+      "placeholders": {
+        "count": {
+          "content": "$1"
+        }
+      }
+    },
+    "senderMe": {
+      "message": "Me"
+    },
+    "messageFallback": {
+      "message": "Message"
+    },
     "emptyHeadings": {
       "message": "No headings in this response"
     },
@@ -180,6 +197,23 @@ const shigangCatalogs = {
     },
     "emptyResponses": {
       "message": "未找到回答"
+    },
+    "emptyMessages": {
+      "message": "暂无消息"
+    },
+    "messageCount": {
+      "message": "共 $COUNT$ 条消息",
+      "placeholders": {
+        "count": {
+          "content": "$1"
+        }
+      }
+    },
+    "senderMe": {
+      "message": "我"
+    },
+    "messageFallback": {
+      "message": "消息"
     },
     "emptyHeadings": {
       "message": "这段回答没有标题"

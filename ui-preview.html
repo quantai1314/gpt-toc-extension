@@ -41,6 +41,8 @@
 #chatgpt-toc-sidebar .toc-content { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 17px 14px 24px; scrollbar-width: thin; scrollbar-color: var(--toc-line) transparent; }
 #chatgpt-toc-sidebar .toc-group-header { display: flex; align-items: center; gap: 8px; padding: 11px 10px; border-radius: 10px; cursor: pointer; transition: background .15s; }
 #chatgpt-toc-sidebar .toc-group-header:hover { background: var(--toc-soft); }
+#chatgpt-toc-sidebar .toc-message { width: 100%; border: 0; background: transparent; text-align: start; font: inherit; align-items: baseline; }
+#chatgpt-toc-sidebar .toc-sender { min-width: 3ch; flex-shrink: 0; color: var(--toc-accent); font-size: 11px; font-weight: 650; }
 #chatgpt-toc-sidebar .toc-group-text { flex: 1; min-width: 0; }
 #chatgpt-toc-sidebar .toc-group-title { display: flex; align-items: center; gap: 7px; color: var(--toc-muted); font-size: 10px; line-height: 18px; margin-bottom: 8px; }
 #chatgpt-toc-sidebar .toc-group-number { font-variant-numeric: tabular-nums; font-size: 10px; font-weight: 600; color: var(--toc-accent); background: var(--toc-active-bg); min-width: 23px; text-align: center; border-radius: 5px; }
@@ -250,6 +252,23 @@ const shigangCatalogs = {
     "emptyResponses": {
       "message": "No responses found"
     },
+    "emptyMessages": {
+      "message": "No messages yet"
+    },
+    "messageCount": {
+      "message": "Messages: $COUNT$",
+      "placeholders": {
+        "count": {
+          "content": "$1"
+        }
+      }
+    },
+    "senderMe": {
+      "message": "Me"
+    },
+    "messageFallback": {
+      "message": "Message"
+    },
     "emptyHeadings": {
       "message": "No headings in this response"
     },
@@ -355,6 +374,23 @@ const shigangCatalogs = {
     "emptyResponses": {
       "message": "未找到回答"
     },
+    "emptyMessages": {
+      "message": "暂无消息"
+    },
+    "messageCount": {
+      "message": "共 $COUNT$ 条消息",
+      "placeholders": {
+        "count": {
+          "content": "$1"
+        }
+      }
+    },
+    "senderMe": {
+      "message": "我"
+    },
+    "messageFallback": {
+      "message": "消息"
+    },
     "emptyHeadings": {
       "message": "这段回答没有标题"
     },
@@ -453,6 +489,7 @@ class ChatGPTTOC {
     this.openRequested = false;
     this.modalOpen = false;
     this.followPaused = false;
+    this.endSelection = null;
     this.followScrollTarget = null;
     this.followFrame = null;
     this.framePending = false;
@@ -538,7 +575,7 @@ class ChatGPTTOC {
     const tocContent = document.getElementById('toc-content');
     tocContent.addEventListener('keydown', e => {
       if ((e.key === 'Enter' || e.key === ' ') &&
-          e.target.matches('.toc-item, .toc-group-header-clickable')) {
+          e.target.matches('.toc-item, .toc-group-header-clickable:not(button)')) {
         e.preventDefault();
         e.target.click();
       }
@@ -729,7 +766,7 @@ class ChatGPTTOC {
 
   refreshLayoutTargets() {
     const main = this.conversationRoot;
-    const roots = new Set(main ? main.querySelectorAll(
+    const roots = new Set(main ? main.querySelectorAll(this.isDotChat ? 'article.message-row[data-message-id] .message-bubble' :
       '[data-markdown-text-style="assistant-message"], [data-message-author-role="assistant"] .markdown, [data-user-message-bubble]'
     ) : []);
     for (const group of this.responseGroups) {
@@ -869,17 +906,12 @@ class ChatGPTTOC {
 
   syncReadingPosition() {
     if (!this.isVisible || !this.responseGroups.length) return;
-    let readingTop = 80;
-    const firstMessage = this.responseGroups.find(group => group.messageElement?.isConnected)?.messageElement;
-    if (!firstMessage) return;
-    for (let parent = firstMessage.parentElement; parent && parent !== document.body; parent = parent.parentElement) {
-      if (/(auto|scroll)/.test(getComputedStyle(parent).overflowY) && parent.scrollHeight > parent.clientHeight) {
-        readingTop = Math.max(80, parent.getBoundingClientRect().top + 48);
-        break;
-      }
-    }
+    const scroller = this.findConversationScroller();
+    const readingTop = scroller === document.scrollingElement ? 80 : Math.max(80, scroller.getBoundingClientRect().top + 48);
     let current = null;
     let nearest = null;
+    let last = null;
+    let selected = null;
     for (let groupIndex = 0; groupIndex < this.responseGroups.length; groupIndex++) {
       const group = this.responseGroups[groupIndex];
       const targets = [{ element: group.promptElement || group.messageElement, headingIndex: null },
@@ -889,12 +921,21 @@ class ChatGPTTOC {
         const rect = target.element.getBoundingClientRect();
         if (!rect.height) continue;
         const entry = { groupIndex, headingIndex: target.headingIndex, top: rect.top };
+        if (!last || rect.top >= last.top) last = entry;
+        if (this.endSelection?.key === group.key && this.endSelection.headingIndex === target.headingIndex) selected = entry;
         // Scroll offsets are rounded while layout coordinates can be fractional.
         if (rect.top <= readingTop + 1 && (!current || rect.top >= current.top)) current = entry;
         if (rect.top > readingTop + 1 && (!nearest || rect.top < nearest.top)) nearest = entry;
       }
     }
-    const entry = current || nearest;
+    let entry = current || nearest;
+    const maxTop = scroller.scrollHeight - scroller.clientHeight;
+    if (Math.abs(maxTop - scroller.scrollTop) <= 1) {
+      // At the scroll limit several headings or messages can share one position.
+      entry = selected || (maxTop > 1 ? last : entry);
+    } else {
+      this.endSelection = null;
+    }
     if (!entry) return;
     let item = entry.headingIndex === null
       ? this.sidebar.querySelector(`.toc-group-header[data-group="${entry.groupIndex}"]`)
@@ -939,6 +980,28 @@ class ChatGPTTOC {
     ) || null;
   }
 
+  get isDotChat() {
+    return /^\/dots\/[^/]+/.test(location.pathname);
+  }
+
+  collectDotMessages(root) {
+    const messages = new Map();
+    for (const row of root?.querySelectorAll('article.message-row[data-message-id]') || []) {
+      const fromDot = row.dataset.dotMessage === 'true';
+      if (!fromDot && !row.classList.contains('self')) continue;
+      const id = row.dataset.messageId;
+      if (!id || messages.has(id) || row.closest('[hidden], [aria-hidden="true"], [inert]')) continue;
+      // Both senders use assistant-styled Markdown, sometimes nested twice.
+      // The outer row identifies the sender and contains exactly one message.
+      const body = row.querySelector('.message-text');
+      messages.set(id, {
+        key: id, sender: fromDot ? 'Dot' : 'me', messageElement: row,
+        previewHTML: body ? this.renderInlineContent(body, 120) : '', headings: []
+      });
+    }
+    return [...messages.values()];
+  }
+
   extractHeadings() {
     const root = this.findConversationRoot();
     if (this.lastPath !== location.pathname || this.conversationRoot !== root) {
@@ -947,6 +1010,7 @@ class ChatGPTTOC {
       if (this.historyScan) this.historyScan.cancelled = true;
       if (this.navigation) this.navigation.cancelled = true;
       this.turnCache.clear();
+      this.endSelection = null;
       this.turnOrder = [];
       this.historyScannedRoot = null;
       this.historyStatus = null;
@@ -957,6 +1021,11 @@ class ChatGPTTOC {
       this.followPaused = false;
       document.getElementById('toc-content').scrollTop = 0;
     }
+    const groups = this.isDotChat ? this.collectDotMessages(root) : this.collectResponseGroups(root);
+    this.applyOutlineGroups(groups);
+  }
+
+  collectResponseGroups(root) {
     // Keep legacy support, but also recognize the current ChatGPT markup.
     // Do not collect generic .markdown elements: user messages can contain them too.
     const candidates = root ? Array.from(root.querySelectorAll(
@@ -1083,8 +1152,12 @@ class ChatGPTTOC {
     messages.forEach(message => {
       groups.push(makeGroup(message, findPrecedingPrompt(message), [message], message));
     });
+    return groups;
+  }
+
+  applyOutlineGroups(groups) {
     const signature = JSON.stringify(groups.map(group => [
-      typeof group.key === 'string' ? group.key : '', group.pending, group.failed, group.promptHTML, group.previewHTML,
+      typeof group.key === 'string' ? group.key : '', group.sender, group.pending, group.failed, group.promptHTML, group.previewHTML,
       group.headings.map((heading, i) => [heading.tagName, group.headingHTML[i]])
     ]));
     const sameTargets = groups.length === this.responseGroups.length && groups.every((group, i) => {
@@ -1132,7 +1205,8 @@ class ChatGPTTOC {
 
   findConversationScroller() {
     const root = this.conversationRoot;
-    const start = root?.querySelector('[data-turn-key], [data-message-author-role], [data-markdown-text-style]') || root;
+    const start = (this.isDotChat ? this.responseGroups[0]?.messageElement :
+      root?.querySelector('[data-turn-key], [data-message-author-role], [data-markdown-text-style]')) || root;
     for (let parent = start; parent && parent !== document.body; parent = parent.parentElement) {
       if (/(auto|scroll)/.test(getComputedStyle(parent).overflowY) && parent.scrollHeight > parent.clientHeight + 1) return parent;
     }
@@ -1295,13 +1369,22 @@ class ChatGPTTOC {
     const tocContent = document.getElementById('toc-content');
     this.stopReadingFollow();
     const previousScrollTop = tocContent.scrollTop;
-    document.getElementById('toc-summary').textContent = shigangMessage('summary', this.responseGroups.length, this.headings.length);
+    const dot = this.isDotChat;
+    document.getElementById('toc-summary').textContent = dot
+      ? shigangMessage('messageCount', this.responseGroups.length) : shigangMessage('summary', this.responseGroups.length, this.headings.length);
     if (this.responseGroups.length === 0) {
-      tocContent.innerHTML = `<div class="toc-empty">${shigangMessage('emptyResponses')}</div>`;
+      tocContent.innerHTML = `<div class="toc-empty">${shigangMessage(dot ? 'emptyMessages' : 'emptyResponses')}</div>`;
       return;
     }
     let tocHTML = '';
     this.responseGroups.forEach((group, groupIndex) => {
+      if (dot) {
+        tocHTML += `<button type="button" class="toc-group-header toc-group-header-clickable toc-message" data-group="${groupIndex}">
+          <span class="toc-sender">${group.sender === 'me' ? shigangMessage('senderMe') : 'Dot'}</span>
+          <span class="toc-group-prompt">${group.previewHTML || shigangMessage('messageFallback')}</span>
+        </button>`;
+        return;
+      }
       const isGroupCollapsed = this.collapsedGroups.has(group.key);
       tocHTML += `
         <div class="toc-group-header toc-group-header-clickable" role="button" tabindex="0" aria-expanded="${!isGroupCollapsed}" data-group="${groupIndex}">
@@ -1408,9 +1491,18 @@ class ChatGPTTOC {
     return `${typeof key === 'string' ? key : groupIndex}-${headingIndex}`;
   }
 
+  resolveNavigationTop(scroller, target, key, headingIndex) {
+    const viewportTop = scroller === document.scrollingElement ? 0 : scroller.getBoundingClientRect().top + scroller.clientTop;
+    const wantedTop = scroller.scrollTop + target.getBoundingClientRect().top - viewportTop;
+    const maxTop = scroller.scrollHeight - scroller.clientHeight;
+    this.endSelection = wantedTop >= maxTop - 1 ? { key, headingIndex } : null;
+    return Math.max(0, Math.min(wantedTop, maxTop));
+  }
+
   async navigateToGroup(groupIndex, headingIndex = null) {
     const original = this.responseGroups[groupIndex];
     if (!original) return;
+    this.endSelection = null;
     if (this.navigation) this.navigation.cancelled = true;
     const navigation = { cancelled: false };
     this.navigation = navigation;
@@ -1431,9 +1523,19 @@ class ChatGPTTOC {
     const events = ['wheel', 'touchstart', 'pointerdown', 'keydown'];
     for (const type of events) document.addEventListener(type, interrupt, { capture: true, passive: true });
     try {
-      // Preserve the simple path for older layouts without virtual turn IDs.
-      if (typeof original.key !== 'string') {
-        targetOf(original)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      if (this.isDotChat || typeof original.key !== 'string') {
+        let target = targetOf(original);
+        if (this.isDotChat && (!target?.isConnected || target.dataset.messageId !== original.key)) {
+          this.refreshOutline();
+          target = this.responseGroups.find(group => group.key === original.key)?.messageElement;
+        }
+        if (!valid() || !target?.isConnected) {
+          this.setStatus('navigationFailed');
+          return;
+        }
+        this.resolveNavigationTop(this.findConversationScroller(), target, original.key, headingIndex);
+        target.scrollIntoView({ behavior: this.endSelection ? 'instant' : 'smooth', block: 'start' });
+        this.syncReadingPosition();
         return;
       }
       this.historyScannedRoot = root;
@@ -1457,15 +1559,15 @@ class ChatGPTTOC {
           (headingIndex !== null || group.promptElement);
         const maxTop = Math.max(0, scroller.scrollHeight - scroller.clientHeight);
         if (ready) {
-          const desired = Math.max(0, Math.min(maxTop,
-            scroller.scrollTop + target.getBoundingClientRect().top - scroller.getBoundingClientRect().top));
-          if (Math.abs(scroller.scrollTop - desired) > 2) {
+          const desired = this.resolveNavigationTop(scroller, target, original.key, headingIndex);
+          if (Math.abs(scroller.scrollTop - desired) > 1) {
             scroller.scrollTo({ top: desired, behavior: 'instant' });
             stable = 0;
           } else {
             stable = target === lastTarget ? stable + 1 : 1;
-            if (stable >= 5) return;
           }
+          if (this.endSelection) this.syncReadingPosition();
+          if (stable >= 5) return;
           lastTarget = target;
         } else {
           stable = 0;
@@ -1547,7 +1649,7 @@ class ChatGPTTOC {
       attributes: true,
       attributeFilter: ['data-message-author-role', 'data-markdown-text-style',
         'data-user-message-bubble', 'data-chatgpt-selection-message-id', 'hidden', 'aria-hidden',
-        'data-turn-key', 'data-content-search-unit-key', 'data-content-search-turn-key',
+        'data-turn-key', 'data-content-search-unit-key', 'data-content-search-turn-key', 'data-message-id', 'data-dot-message',
         'data-talvt-turn-state', 'data-markdown-text-tone', 'inert',
         'role', 'aria-modal', 'open',
         'class', 'style', 'data-math-source', 'mathvariant', 'displaystyle']
